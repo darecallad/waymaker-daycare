@@ -56,8 +56,10 @@ export function isOwnerCancelTokenValid(
 /**
  * The link placed in the owner's email.
  *
- * Opening it only shows a confirmation page; nothing is cancelled until the owner confirms,
- * so mail scanners that pre-fetch links cannot cancel tours.
+ * One click is all the owner does: the page behind it cancels the tour by itself once it is in
+ * front of them. Opening the link (a GET) never cancels anything, so scanners that only fetch
+ * the URL are harmless. A scanner that runs the page's JavaScript in a real browser could
+ * still cancel; that is the accepted trade-off of a one-click cancel.
  *
  * @param bookingId - Booking id
  * @param token - Token from {@link createOwnerCancelToken}

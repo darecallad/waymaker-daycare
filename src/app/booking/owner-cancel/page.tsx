@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { AlertTriangle } from "lucide-react";
 import { OwnerCancelForm } from "@/components/booking/OwnerCancelForm";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { findBookingForOwnerLink } from "@/lib/bookings";
 import { getTimeZoneName } from "@/lib/utils-date";
 
@@ -29,8 +29,9 @@ const MESSAGES = {
 /**
  * Landing page of the "Cancel this tour" button in the owner's tour request email.
  *
- * Rendering never changes anything: the cancellation only happens when the owner presses the
- * confirm button, which posts to `/api/booking/owner-cancel`.
+ * Rendering on the server never changes anything. Once the page is in front of the owner,
+ * {@link OwnerCancelForm} posts to `/api/booking/owner-cancel` by itself, so the click in the
+ * email is the only step.
  */
 export default async function OwnerCancelPage({
   searchParams,
@@ -67,37 +68,29 @@ export default async function OwnerCancelPage({
   return (
     <div className="flex min-h-[60vh] items-center justify-center bg-stone-50 p-4">
       <Card className="w-full max-w-md border-stone-100 shadow-xl">
-        <CardHeader className="border-b border-stone-100 pb-6 text-center">
-          <CardTitle>
-            <h1 className="font-serif text-2xl text-ink">Cancel This Tour?</h1>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-6 pb-8 pt-6">
-          <dl className="space-y-2 rounded-lg bg-stone-100 p-4 text-left text-stone-800">
-            <div>
-              <dt className="inline font-semibold">Daycare: </dt>
-              <dd className="inline">{booking.daycareName || booking.daycareSlug}</dd>
-            </div>
-            <div>
-              <dt className="inline font-semibold">Parent: </dt>
-              <dd className="inline">{booking.name}</dd>
-            </div>
-            <div>
-              <dt className="inline font-semibold">Date: </dt>
-              <dd className="inline">{date}</dd>
-            </div>
-            <div>
-              <dt className="inline font-semibold">Time: </dt>
-              <dd className="inline">
-                {booking.time} {getTimeZoneName(booking.date)}
-              </dd>
-            </div>
-          </dl>
-          <OwnerCancelForm
-            bookingId={booking.id}
-            token={token as string}
-            parentName={booking.name}
-          />
+        <CardContent className="pb-2">
+          <OwnerCancelForm bookingId={booking.id} token={token as string} parentName={booking.name}>
+            <dl className="space-y-2 rounded-lg bg-stone-100 p-4 text-left text-stone-800">
+              <div>
+                <dt className="inline font-semibold">Daycare: </dt>
+                <dd className="inline">{booking.daycareName || booking.daycareSlug}</dd>
+              </div>
+              <div>
+                <dt className="inline font-semibold">Parent: </dt>
+                <dd className="inline">{booking.name}</dd>
+              </div>
+              <div>
+                <dt className="inline font-semibold">Date: </dt>
+                <dd className="inline">{date}</dd>
+              </div>
+              <div>
+                <dt className="inline font-semibold">Time: </dt>
+                <dd className="inline">
+                  {booking.time} {getTimeZoneName(booking.date)}
+                </dd>
+              </div>
+            </dl>
+          </OwnerCancelForm>
         </CardContent>
       </Card>
     </div>
