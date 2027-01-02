@@ -21,16 +21,21 @@ import {
   runAfterResponse,
   type TourCalendarDetails,
 } from "@/lib/google-calendar";
-import { maskEmail, getTimeZoneName } from "@/lib/utils-date";
+import { maskEmail, getTimeZoneName, getPSTDate } from "@/lib/utils-date";
 import { partners } from "@/data/partners";
 import type { Booking } from "@/lib/types";
 import { SITE_URL } from "@/lib/site";
+import { buildDaycareCancelledEmail } from "@/lib/parent-emails";
+import { isBookingId, isOwnerCancelTokenValid } from "@/lib/owner-cancel";
+import { recordAuditEvent } from "@/lib/audit";
 
 const MAX_RETRIES = 3;
 /** Parents emailed in parallel when a closure cancels several tours at once. */
 const NOTIFY_CONCURRENCY = 4;
 /** Wall-clock budget for the notification phase, so the response is never cut off. */
 const NOTIFY_BUDGET_MS = 20_000;
+/** Recorded as `cancelledBy` and as the audit actor when an owner cancels from the email link. */
+const OWNER_LINK_ACTOR = "daycare (email link)";
 
 /**
  * Key guarding duplicate bookings for the same parent on the same day.
@@ -384,4 +389,154 @@ export async function notifyParentOfClosure(booking: Booking, reason?: string): 
     console.error(`❌ Failed to notify parent of closure:`, emailError);
     return false;
   }
+}
+
+/**
+ * Tell a parent that the daycare cancelled their tour, in the language they chose on the form.
+ *
+ * @param booking - The cancelled booking
+ * @returns Whether the email was sent; never throws
+ */
+export async function notifyParentOfDaycareCancellation(booking: Booking): Promise<boolean> {
+  try {
+    const { subject, html } = buildDaycareCancelledEmail(booking);
+
+    await getTransporter("daycare").sendMail({
+      from: getSender("daycare"),
+      to: booking.email,
+      subject,
+      html,
+    });
+    console.log(`📧 Daycare cancellation notice sent to ${maskEmail(booking.email)} for ${booking.date}`);
+    return true;
+  } catch (emailError) {
+    console.error(`❌ Failed to notify parent of daycare cancellation:`, emailError);
+    return false;
+  }
+}
+
+/**
+ * Confirm to the daycare inbox and owner that an owner cancelled a tour from the email link.
+ *
+ * When the parent could not be emailed, the parent's details are included so someone can
+ * reach out by hand.
+ *
+ * @param booking - The cancelled booking
+ * @param parentNotified - Whether the parent's notice was sent
+ */
+export async function notifyDaycareOfOwnerCancellation(
+  booking: Booking,
+  parentNotified: boolean
+): Promise<void> {
+  try {
+    const timeZone = getTimeZoneName(booking.date);
+
+    await getTransporter("daycare").sendMail({
+      from: getSender("daycare"),
+      to: getDaycareNotificationRecipients(booking.daycareSlug),
+      subject: `Tour Cancelled by Daycare: ${booking.name} - ${booking.date}`,
+      html: `
+        <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto;">
+          <h2 style="color: #d9534f;">Tour Cancelled</h2>
+          <p>This tour was cancelled from the tour request email:</p>
+          <p><strong>Parent:</strong> ${escapeHtml(booking.name)}</p>
+          <p><strong>Daycare:</strong> ${escapeHtml(booking.daycareName)}</p>
+          <p><strong>Date:</strong> ${escapeHtml(booking.date)}</p>
+          <p><strong>Time:</strong> ${escapeHtml(booking.time)} ${escapeHtml(timeZone)}</p>
+          ${
+            parentNotified
+              ? `<p>The parent has been emailed and invited to choose another date.</p>`
+              : `<p style="color: #d9534f;"><strong>We could not email the parent.</strong> Please contact ${escapeHtml(booking.name)} (${escapeHtml(booking.email)}) directly.</p>`
+          }
+        </div>
+      `,
+    });
+  } catch (emailError) {
+    console.error(`❌ Failed to send owner cancellation confirmation:`, emailError);
+  }
+}
+
+export type OwnerLinkLookup =
+  | { status: "ok"; booking: Booking }
+  /** Malformed id, or a token that does not belong to this booking. */
+  | { status: "invalid" }
+  /** The booking no longer exists: already cancelled, or cleaned up after the tour. */
+  | { status: "unavailable" }
+  /** The tour date has gone by. */
+  | { status: "past" };
+
+/**
+ * Resolve the booking behind an owner's "Cancel this tour" link.
+ *
+ * Read-only, so the confirmation page can call it on every visit.
+ *
+ * @param bookingId - Untrusted `id` from the link
+ * @param token - Untrusted `token` from the link
+ */
+export async function findBookingForOwnerLink(
+  bookingId: unknown,
+  token: unknown
+): Promise<OwnerLinkLookup> {
+  if (!isBookingId(bookingId)) return { status: "invalid" };
+
+  const booking = await getBooking(bookingId);
+  if (!booking) return { status: "unavailable" };
+  if (!isOwnerCancelTokenValid(booking, token)) return { status: "invalid" };
+  if (booking.status === "cancelled") return { status: "unavailable" };
+  if (booking.date < getPSTDate()) return { status: "past" };
+
+  return { status: "ok", booking };
+}
+
+/**
+ * Cancel a tour because the daycare owner asked to, and tell the parent.
+ *
+ * The booking is removed first, then the calendar event, the parent and the daycare inbox are
+ * dealt with. `cancelBooking` is atomic, so if the owner and a Waymaker teammate both click
+ * the link only one of them sends the parent an email.
+ *
+ * @param bookingId - Untrusted `id` from the link
+ * @param token - Untrusted `token` from the link
+ * @param request - Incoming request, recorded in the audit trail
+ * @returns `cancelled` (with whether the parent could be emailed), or why nothing was cancelled
+ */
+export async function cancelBookingFromOwnerLink(
+  bookingId: unknown,
+  token: unknown,
+  request?: Request
+): Promise<
+  | { status: "cancelled"; booking: Booking; parentNotified: boolean }
+  | Exclude<OwnerLinkLookup, { status: "ok" }>
+> {
+  const found = await findBookingForOwnerLink(bookingId, token);
+  if (found.status !== "ok") return found;
+
+  const result = await cancelBooking(found.booking.id, {
+    cancelledBy: OWNER_LINK_ACTOR,
+    reason: "The daycare cancelled this tour.",
+  });
+
+  // Someone else (the parent, or a second click) got there first
+  if (result.status !== "cancelled" || !result.booking) return { status: "unavailable" };
+
+  const booking = result.booking;
+
+  await runAfterResponse(removeToursFromCalendar([booking]));
+
+  // The booking is already gone from Redis, so a failed email must not read as a failed cancel
+  const parentNotified = await notifyParentOfDaycareCancellation(booking);
+  await notifyDaycareOfOwnerCancellation(booking, parentNotified);
+
+  await recordAuditEvent({
+    actor: OWNER_LINK_ACTOR,
+    action: "booking.cancelled",
+    slug: booking.daycareSlug,
+    summary:
+      `Tour on ${booking.date} (${booking.time}) cancelled from the owner's email link · ` +
+      (parentNotified ? "parent notified" : "parent could NOT be notified"),
+    affectedBookings: [booking.id],
+    request,
+  });
+
+  return { status: "cancelled", booking, parentNotified };
 }
