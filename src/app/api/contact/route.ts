@@ -331,7 +331,7 @@ export async function POST(request: NextRequest) {
         ${calendarLink ? `<a href="${calendarLink}" style="display: inline-block; background: #0F3B4C; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px;">Add to Google Calendar</a>` : ''}
         ${ownerCancelLink ? `
         <div style="margin-top: 24px; padding-top: 20px; border-top: 1px solid #e5e5e5;">
-          <p style="margin: 0 0 12px; color: #444;">Can&rsquo;t host this tour (for example, a special event that day)? Cancel it and we will email the parent, in their preferred language, so they can choose another date.</p>
+          <p style="margin: 0 0 12px; color: #444;">Can&rsquo;t host this tour (for example, a special event that day)? Click the button below to cancel it right away. We will email the parent, in their preferred language, so they can choose another date.</p>
           <a href="${escapeHtml(ownerCancelLink)}" style="display: inline-block; background: #d9534f; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px;">Cancel This Tour</a>
         </div>` : ''}
       </div>

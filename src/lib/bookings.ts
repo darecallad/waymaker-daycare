@@ -468,7 +468,7 @@ export type OwnerLinkLookup =
 /**
  * Resolve the booking behind an owner's "Cancel this tour" link.
  *
- * Read-only, so the confirmation page can call it on every visit.
+ * Read-only, so the link's landing page can call it on every visit.
  *
  * @param bookingId - Untrusted `id` from the link
  * @param token - Untrusted `token` from the link
