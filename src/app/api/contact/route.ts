@@ -11,6 +11,10 @@ import crypto from "crypto";
 import { clientIp, isRateLimited } from "@/lib/rate-limit";
 import { SITE_URL } from "@/lib/site";
 import { BOOKING_ERROR, bookingErrorText, type BookingErrorCode } from "@/lib/booking-errors";
+import { createOwnerCancelToken, ownerCancelUrl } from "@/lib/owner-cancel";
+import type { ParentLanguage } from "@/lib/types";
+
+const PARENT_LANGUAGES: readonly ParentLanguage[] = ["en", "zh", "both"];
 
 /** `{ error, code }` so the browser can show the message in the page language. */
 const fail = (code: BookingErrorCode, status: number) =>
@@ -106,6 +110,10 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { name, email, phone, message, locale, category, preferredDate, organization, daycareSlug } = body;
     let tourTime = body.tourTime;
+    // Only known values are kept; a missing one makes later emails bilingual
+    const parentLanguage = PARENT_LANGUAGES.find((value) => value === body.language);
+    // Secret for the "Cancel this tour" button in the owner's email
+    const ownerCancel = createOwnerCancelToken();
 
     // Basic Validation
     if (!name || typeof email !== "string" || !phone || typeof phone !== "string" || !phone.trim() || !message || !category) {
@@ -183,7 +191,9 @@ export async function POST(request: NextRequest) {
             date: preferredDate,
             time: tourTime,
             status: "confirmed",
-            createdAt: new Date().toISOString()
+            createdAt: new Date().toISOString(),
+            ...(parentLanguage ? { language: parentLanguage } : {}),
+            ownerCancelTokenHash: ownerCancel.hash
           };
 
           // Execute transaction
@@ -294,6 +304,11 @@ export async function POST(request: NextRequest) {
       ? `${baseUrl}/booking/cancel?id=${bookingId}`
       : "";
 
+    // The booking exists whenever this is a daycare request, so the owner can cancel it
+    const ownerCancelLink = (isDaycare && preferredDate)
+      ? ownerCancelUrl(bookingId, ownerCancel.token, baseUrl)
+      : "";
+
     // Get timezone abbreviation for the booking date
     const timeZone = preferredDate ? getTimeZoneName(preferredDate) : getTimeZoneName();
 
@@ -314,6 +329,11 @@ export async function POST(request: NextRequest) {
           <p style="margin: 0;">${escapeHtml(message).replace(/\n/g, '<br>')}</p>
         </div>
         ${calendarLink ? `<a href="${calendarLink}" style="display: inline-block; background: #0F3B4C; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px;">Add to Google Calendar</a>` : ''}
+        ${ownerCancelLink ? `
+        <div style="margin-top: 24px; padding-top: 20px; border-top: 1px solid #e5e5e5;">
+          <p style="margin: 0 0 12px; color: #444;">Can&rsquo;t host this tour (for example, a special event that day)? Cancel it and we will email the parent, in their preferred language, so they can choose another date.</p>
+          <a href="${escapeHtml(ownerCancelLink)}" style="display: inline-block; background: #d9534f; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px;">Cancel This Tour</a>
+        </div>` : ''}
       </div>
     `;
 

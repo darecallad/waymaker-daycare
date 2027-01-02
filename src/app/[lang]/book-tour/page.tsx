@@ -147,6 +147,7 @@ function BookTourContent() {
       email: value("email"),
       category: "Daycare",
       locale,
+      language: value("language"),
       preferredDate: slot.value,
       tourTime: slot.time,
       organization: selectedPartner?.name,

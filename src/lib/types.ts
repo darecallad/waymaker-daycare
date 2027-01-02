@@ -62,6 +62,9 @@ export interface TourSlot {
   time: string;
 }
 
+/** Language a parent asked to be written to (`both` = either is fine). */
+export type ParentLanguage = "en" | "zh" | "both";
+
 /** A tour booking as stored in Redis under `booking:{id}`. */
 export interface Booking {
   id: string;
@@ -73,6 +76,10 @@ export interface Booking {
   time: string;
   status: "confirmed" | "cancelled";
   createdAt: string;
+  /** Absent on bookings made before the form sent it; emails then carry both languages. */
+  language?: ParentLanguage;
+  /** SHA-256 of the secret in the owner's "Cancel this tour" email link. Never sent to a browser. */
+  ownerCancelTokenHash?: string;
   cancelledAt?: string;
   cancelledBy?: string;
   cancellationReason?: string;
